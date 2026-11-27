@@ -2286,8 +2286,31 @@
         return String(v ?? "").toLowerCase();
       }
 
+      // وصول آمن إلى localStorage: بعض المتصفحات تحجب التخزين فترمي استثناء
+      // (حجب الكوكيز/بيانات المواقع، وضع التصفح الخاص، امتلاء المساحة...)
+      function lsGet(k) {
+        try {
+          return localStorage.getItem(k);
+        } catch {
+          return null;
+        }
+      }
+      function lsSet(k, v) {
+        try {
+          localStorage.setItem(k, v);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      function lsRemove(k) {
+        try {
+          localStorage.removeItem(k);
+        } catch {}
+      }
+
       function getCachedText(cacheKey, maxAgeMs) {
-        const raw = localStorage.getItem(cacheKey);
+        const raw = lsGet(cacheKey);
         const parsed = safeJsonParse(raw, null);
         if (!parsed || typeof parsed !== "object") return null;
         const ts = Number(parsed.ts) || 0;
@@ -2301,7 +2324,7 @@
         const t = String(text ?? "");
         if (!t.trim()) return;
         try {
-          localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), text: t }));
+          lsSet(cacheKey, JSON.stringify({ ts: Date.now(), text: t }));
         } catch {}
       }
 
@@ -2675,9 +2698,9 @@
         if (pdfFontBase64Promise) return pdfFontBase64Promise;
         pdfFontBase64Promise = (async () => {
           try {
-            const cached = String(localStorage.getItem(PDF_FONT.cacheKey) ?? "");
+            const cached = String(lsGet(PDF_FONT.cacheKey) ?? "");
             if (cached && pdfFontBase64LooksValid(cached)) return cached;
-            if (cached) localStorage.removeItem(PDF_FONT.cacheKey);
+            if (cached) lsRemove(PDF_FONT.cacheKey);
           } catch {}
           for (const url of Array.isArray(PDF_FONT.urls) ? PDF_FONT.urls : []) {
             try {
@@ -2692,7 +2715,7 @@
               if (!pdfFontArrayBufferLooksValid(ab)) continue;
               const b64 = arrayBufferToBase64(ab);
               try {
-                localStorage.setItem(PDF_FONT.cacheKey, b64);
+                lsSet(PDF_FONT.cacheKey, b64);
               } catch {}
               return b64;
             } catch {}
@@ -2894,13 +2917,13 @@
       }
 
       function loadFavorites() {
-        const parsed = safeJsonParse(localStorage.getItem("hjy_favorites_v1"), []);
+        const parsed = safeJsonParse(lsGet("hjy_favorites_v1"), []);
         if (!Array.isArray(parsed)) return;
         state.favorites = new Set(parsed.filter((x) => typeof x === "string" && x.trim().length > 0));
       }
 
       function saveFavorites() {
-        localStorage.setItem("hjy_favorites_v1", JSON.stringify(Array.from(state.favorites.values())));
+        lsSet("hjy_favorites_v1", JSON.stringify(Array.from(state.favorites.values())));
       }
 
       function isFavorite(key) {
@@ -2927,17 +2950,17 @@
       }
 
       function loadOrders() {
-        const parsed = safeJsonParse(localStorage.getItem("hjy_orders_v1"), []);
+        const parsed = safeJsonParse(lsGet("hjy_orders_v1"), []);
         if (!Array.isArray(parsed)) return;
         state.orders = parsed.filter((x) => x && typeof x === "object");
       }
 
       function saveOrders() {
-        localStorage.setItem("hjy_orders_v1", JSON.stringify(state.orders.slice(0, 30)));
+        lsSet("hjy_orders_v1", JSON.stringify(state.orders.slice(0, 30)));
       }
 
       function loadCustomerDraft() {
-        const parsed = safeJsonParse(localStorage.getItem("hjy_customer_v1"), null);
+        const parsed = safeJsonParse(lsGet("hjy_customer_v1"), null);
         if (!parsed || typeof parsed !== "object") return;
         const d = parsed;
         const name = String(d.name ?? "").trim();
@@ -3001,7 +3024,7 @@
         const fastShipEvenIfMissing = Boolean(els.fastShipEvenIfMissingInput?.checked);
         const enableAlt = Boolean(els.enableAltSectionInput?.checked);
         const altGroups = enableAlt ? readAltGroupsFromDom() : [];
-        localStorage.setItem(
+        lsSet(
           "hjy_customer_v1",
           JSON.stringify({
             name,
@@ -3596,12 +3619,19 @@
       function saveCart() {
         const payload = [];
         for (const [key, it] of state.cart.entries()) payload.push({ key, qty: it.qty });
-        localStorage.setItem("hjy_cart_v1", JSON.stringify(payload));
+        const ok = lsSet("hjy_cart_v1", JSON.stringify(payload));
+        if (!ok && !saveCart._warned) {
+          saveCart._warned = true;
+          try {
+            showToast("متصفحك يمنع حفظ السلة، ستبقى محفوظة أثناء التصفح فقط", 4000);
+          } catch {}
+        }
+        return ok;
       }
 
       function loadCart() {
         try {
-          const raw = localStorage.getItem("hjy_cart_v1");
+          const raw = lsGet("hjy_cart_v1");
           if (!raw) return;
           const parsed = JSON.parse(raw);
           if (!Array.isArray(parsed)) return;
@@ -5153,7 +5183,7 @@
           const v = String(els.viewSelect.value ?? "").trim();
           if (!v) return;
           state.viewMode = v;
-          localStorage.setItem("hjy_view_mode_v1", v);
+          lsSet("hjy_view_mode_v1", v);
           els.grid.setAttribute("data-view", v);
           els.homeGrid.setAttribute("data-view", v);
           render();
@@ -5180,7 +5210,7 @@
             const mode = String(els.sortSelect.value ?? "").trim() || "DEFAULT";
             state.sortMode = mode;
             try {
-              localStorage.setItem("hjy_sort_mode_v1", mode);
+              lsSet("hjy_sort_mode_v1", mode);
             } catch {}
             applyFilters();
             showToast(
@@ -6004,7 +6034,7 @@
 
       function readStockCache() {
         try {
-          const raw = localStorage.getItem(LIVE_STOCK_CACHE_KEY);
+          const raw = lsGet(LIVE_STOCK_CACHE_KEY);
           if (!raw) return null;
           const obj = JSON.parse(raw);
           if (!obj || typeof obj !== "object" || !obj.map) return null;
@@ -6016,7 +6046,7 @@
 
       function writeStockCache(map) {
         try {
-          localStorage.setItem(LIVE_STOCK_CACHE_KEY, JSON.stringify({ t: Date.now(), map }));
+          lsSet(LIVE_STOCK_CACHE_KEY, JSON.stringify({ t: Date.now(), map }));
         } catch {}
       }
 
@@ -6297,12 +6327,12 @@
       wireImageRetry();
       wireEvents();
       try {
-        const savedView = String(localStorage.getItem("hjy_view_mode_v1") ?? "").trim();
+        const savedView = String(lsGet("hjy_view_mode_v1") ?? "").trim();
         if (savedView) state.viewMode = savedView;
         else state.viewMode = "compact";
       } catch {}
       try {
-        const savedSort = String(localStorage.getItem("hjy_sort_mode_v1") ?? "").trim();
+        const savedSort = String(lsGet("hjy_sort_mode_v1") ?? "").trim();
         if (savedSort) state.sortMode = savedSort;
       } catch {}
       els.grid.setAttribute("data-view", state.viewMode);
